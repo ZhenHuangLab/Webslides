@@ -2,11 +2,13 @@
 /**
  * Build the whole site into _site/:
  *   1. every slides/<slug>/*.md          → reveal.js deck at _site/<slug>/
- *   2. frontmatter of all decks          → landing page at _site/index.html
+ *      every slides/<slug>/deck.json     → site built elsewhere, unpacked from its archive to _site/<slug>/
+ *   2. metadata of all decks             → landing page at _site/index.html
  *   3. favicon / 404 / sitemap           → copied or generated at the root
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import matter from 'gray-matter';
 
@@ -22,34 +24,50 @@ const isoDate = v => (v instanceof Date ? v.toISOString().slice(0, 10) : String(
 const escapeHtml = s =>
   String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// The fields of the landing page, the same in frontmatter and in deck.json.
+function deckMeta(slug, data) {
+  return {
+    slug,
+    title: String(data.title ?? slug),
+    date: isoDate(data.date),
+    tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+    description: String(data.description ?? ''),
+    pdf: data.pdf ? String(data.pdf) : null,
+    draft: data.draft === true
+  };
+}
+
+function readPrebuiltDeck(slug, file) {
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (typeof data.archive !== 'string' || data.archive === '') {
+    throw new Error(`slides/${slug}/deck.json: "archive" must be the URL of the built site`);
+  }
+  return { ...deckMeta(slug, data), archive: data.archive };
+}
+
+function readMarkdownDeck(slug, dir) {
+  const md = fs.readdirSync(dir).find(f => f.endsWith('.md'));
+  if (!md) return null;
+  const { data } = matter(fs.readFileSync(path.join(dir, md), 'utf8'));
+  return { ...deckMeta(slug, data), md: path.join('slides', slug, md), dir };
+}
+
+function readDeck(slug) {
+  const dir = path.join(SLIDES_DIR, slug);
+  const prebuilt = path.join(dir, 'deck.json');
+  return fs.existsSync(prebuilt) ? readPrebuiltDeck(slug, prebuilt) : readMarkdownDeck(slug, dir);
+}
+
 function collectDecks() {
   return fs
     .readdirSync(SLIDES_DIR, { withFileTypes: true })
     .filter(e => e.isDirectory())
-    .flatMap(e => {
-      const dir = path.join(SLIDES_DIR, e.name);
-      const md = fs.readdirSync(dir).find(f => f.endsWith('.md'));
-      if (!md) return [];
-      const { data } = matter(fs.readFileSync(path.join(dir, md), 'utf8'));
-      if (data.draft === true) return [];
-      return [
-        {
-          slug: e.name,
-          md: path.join('slides', e.name, md),
-          dir,
-          title: String(data.title ?? e.name),
-          date: isoDate(data.date),
-          tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
-          description: String(data.description ?? ''),
-          pdf: data.pdf ? String(data.pdf) : null
-        }
-      ];
-    })
+    .map(e => readDeck(e.name))
+    .filter(deck => deck && !deck.draft)
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-function buildDeck(deck) {
-  console.log(`\n■ ${deck.slug}`);
+function renderMarkdownDeck(deck) {
   execFileSync(REVEAL_MD, [deck.md, '--static', path.join(OUT, deck.slug)], { stdio: 'inherit' });
 
   // ship everything that sits next to the markdown (attachments, PDFs, …)
@@ -64,6 +82,31 @@ function buildDeck(deck) {
   const mermaidTarget = path.join(OUT, deck.slug, 'mermaid', 'dist', 'mermaid.min.js');
   fs.mkdirSync(path.dirname(mermaidTarget), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'node_modules', 'mermaid', 'dist', 'mermaid.min.js'), mermaidTarget);
+}
+
+function unpackArchive(deck) {
+  const target = path.join(OUT, deck.slug);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webslides-'));
+  const archive = path.join(tmp, 'archive');
+  try {
+    console.log(`↓ ${deck.archive}`);
+    execFileSync('curl', ['--fail', '--location', '--silent', '--show-error', '--output', archive, deck.archive], {
+      stdio: 'inherit'
+    });
+    fs.mkdirSync(target, { recursive: true });
+    execFileSync('tar', ['-xf', archive, '-C', target], { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  if (!fs.existsSync(path.join(target, 'index.html'))) {
+    throw new Error(`${deck.slug}: the archive has no index.html at its top level`);
+  }
+}
+
+function buildDeck(deck) {
+  console.log(`\n■ ${deck.slug}`);
+  if (deck.archive) unpackArchive(deck);
+  else renderMarkdownDeck(deck);
 }
 
 function cardHtml(deck) {

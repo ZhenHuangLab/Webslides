@@ -2,8 +2,8 @@
 
 <https://webslides.zhenhuang.top> — Markdown 编写、reveal.js 放映、push 即自动发布的幻灯片站。
 
-仓库里只有 Markdown 源文件；每次 push 到 `main`，GitHub Actions 会把每组幻灯片构建成
-reveal.js 页面、自动生成首页列表，并发布到 GitHub Pages。
+仓库里是 Markdown 源文件，以及在别处构建的幻灯片的 `deck.json`；每次 push 到 `main`，
+GitHub Actions 会把每组幻灯片构建成网页、自动生成首页列表，并发布到 GitHub Pages。
 
 ## 新增一组幻灯片
 
@@ -34,6 +34,40 @@ draft: true                 # 可选：true 时不发布
 - 支持代码高亮（github 主题）、KaTeX 数学公式、mermaid 图表
 - 幻灯片主题在 `template/custom.css`（全站共享），reveal 参数在 `reveal.json`
 
+## 收录在别处构建的幻灯片
+
+源码不在本仓库的幻灯片（例如私有仓库里的 Vite 项目），在本仓库只有一个
+`slides/<slug>/deck.json`：
+
+```json
+{
+  "title": "幻灯片标题",
+  "date": "2026-11-28",
+  "tags": ["科普"],
+  "description": "一句话简介",
+  "archive": "https://github.com/ZhenHuangLab/Webslides/releases/download/<slug>/site.tar.gz"
+}
+```
+
+`title`、`date`、`tags`、`description`、`draft` 的含义与 frontmatter 的同名字段相同；`pdf` 是压缩包里的 PDF。
+`archive` 是构建好的网站打成的压缩包：`index.html` 在包的最上层，页面里的地址都是相对地址。
+构建时 `scripts/build.mjs` 下载这个包，解压到 `_site/<slug>/`。目录里有 `deck.json` 时，
+同目录的 Markdown 不再构建。
+
+压缩包放在本仓库与 slug 同名的 Release 里，文件名是 `site.tar.gz`。源仓库每次推送后，由它的
+GitHub Actions 构建网站，再用一个只给本仓库、Contents 可读写的 fine-grained token 运行：
+
+```bash
+tar -czf site.tar.gz -C dist .
+gh release upload <slug> site.tar.gz --clobber --repo ZhenHuangLab/Webslides
+gh api repos/ZhenHuangLab/Webslides/dispatches -f event_type=deck-updated
+```
+
+`deck-updated` 事件让本仓库重新部署，几分钟后新版本上线。
+
+压缩包里的文件全部公开：网站上能访问，Release 里的包也能直接下载。不公开的只有源仓库里的
+源码和数据。GitHub Pages 整站的上限是 1 GB。本地 `npm run build` 也会下载这些包。
+
 ## 本地预览
 
 ```bash
@@ -48,6 +82,7 @@ npm run serve   # 本地预览 _site → http://localhost:8080
 ```
 slides/<slug>/slide.md      # ✍️ 唯一需要日常编辑的地方
 slides/<slug>/attachments/  # 该 deck 的图片 / PDF
+slides/<slug>/deck.json     # 在别处构建的幻灯片：卡片信息和网站压缩包的地址
 template/custom.css         # 幻灯片共享主题
 template/listing/           # 首页模板
 scripts/build.mjs           # 构建：decks + 首页 + sitemap
@@ -72,3 +107,5 @@ GitHub Pages 需设置为 **Settings → Pages → Source: GitHub Actions**（�
 ## License
 
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+以 `deck.json` 收录的幻灯片不适用这个许可。

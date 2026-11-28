@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # A deck built elsewhere has replaced its archive (README: 收录在别处构建的幻灯片).
+  repository_dispatch:
+    types: [deck-updated]
 
 permissions:
   contents: read
